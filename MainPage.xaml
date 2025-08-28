@@ -1,0 +1,33 @@
+﻿<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="YTDLPGUI.MainPage">
+
+    <ScrollView>
+        <VerticalStackLayout
+            Padding="30,0"
+            Spacing="25">
+            <Image
+                Source="banner.png"
+                HeightRequest="185"
+                Aspect="AspectFit" />
+
+            <Entry
+                x:Name="URLEntry"
+                Placeholder="YouTube URL"
+                Completed="OnTrigger"
+                Loaded="OnURLEntryLoaded" />
+
+            <Button
+                x:Name="DownloadBtn"
+                Text="Download"
+                TextColor="{StaticResource White}"
+                SemanticProperties.Hint="Begins downloading the specified YouTube video"
+                Clicked="OnTrigger"
+                HorizontalOptions="Fill" />
+            
+            
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>
