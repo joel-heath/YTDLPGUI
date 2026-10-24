@@ -1,9 +1,8 @@
-﻿using System;
-using System.Diagnostics;
-using System.IO;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace YTDLPGUI;
+
 public partial class MainPage : ContentPage
 {
     public MainPage()
@@ -60,7 +59,7 @@ public partial class MainPage : ContentPage
     private void Execute()
     {
         var url = URLEntry.Text;
-        string command = $"/C yt-dlp {url}";
+        string command = $"/C yt-dlp {url} --js-runtimes node --cookies-from-browser edge";
         string downloadsDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
         Directory.CreateDirectory(downloadsDirectory);
 
