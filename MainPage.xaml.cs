@@ -1,149 +1,995 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace YTDLPGUI;
 
 public partial class MainPage : ContentPage
 {
+    private bool _useEdgeCookies = true;
+    private bool _hasCheckedOldDownloads;
+    private bool _isBusy;
+    private CancellationTokenSource? _activeCommandCts;
+
+    private static string DownloadsDirectory => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
+    private static string SettingsFilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt");
+
+    private bool IsAnyPopupOpen =>
+        OldDownloadsPopupOverlay.IsVisible ||
+        NoticePopupOverlay.IsVisible ||
+        OutputPopupOverlay.IsVisible;
+
     public MainPage()
     {
         InitializeComponent();
-        Task.Run(ClearDownloads);
+        LoadSettingsSafe();
+        UpdateEdgeCookiesButtonVisual();
     }
 
-    private void OnURLEntryLoaded(object? sender, EventArgs e) => URLEntry.Focus();
+    private void OnURLEntryLoaded(object? sender, EventArgs e)
+    {
+        if (!IsAnyPopupOpen)
+        {
+            FocusUrlEntrySafe();
+        }
+    }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        if (Application.Current is null) return;
-        Application.Current.ModalPushed += OnAppResumed; // Updated to use ModalPushed event  
+
+        App.UnhandledAppError -= OnUnhandledAppError;
+        App.UnhandledAppError += OnUnhandledAppError;
+
+        if (Application.Current is not null)
+        {
+            Application.Current.ModalPushed -= OnAppResumed;
+            Application.Current.ModalPushed += OnAppResumed; // Updated to use ModalPushed event
+        }
+
+        if (!_hasCheckedOldDownloads)
+        {
+            _hasCheckedOldDownloads = true;
+            CheckForOldDownloadsOnStartup();
+        }
     }
 
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
-        if (Application.Current is null) return;
-        Application.Current.ModalPushed -= OnAppResumed; // Updated to use ModalPushed event  
+
+        App.UnhandledAppError -= OnUnhandledAppError;
+
+        if (Application.Current is not null)
+        {
+            Application.Current.ModalPushed -= OnAppResumed; // Updated to use ModalPushed event
+        }
     }
 
     private void OnAppResumed(object? sender, EventArgs e)
     {
         Dispatcher.Dispatch(() =>
         {
-            URLEntry.Focus();
+            if (!IsAnyPopupOpen)
+            {
+                FocusUrlEntrySafe();
+            }
         });
     }
 
-    private void ClearDownloads()
+    private void OnUnhandledAppError(string title, string details)
     {
-        string downloadsDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
-        if (Directory.Exists(downloadsDirectory))
+        MainThread.BeginInvokeOnMainThread(() =>
         {
-            string[] files = Directory.GetFiles(downloadsDirectory);
-            foreach (string file in files)
+            ShowCommandOutputPopup(
+                title: title,
+                subtitle: "An unexpected error was caught safely instead of crashing the app:",
+                historyText: details,
+                isError: true);
+        });
+    }
+
+    private void FocusUrlEntrySafe()
+    {
+        try
+        {
+            URLEntry.Focus();
+        }
+        catch
+        {
+            // Ignore focus exceptions during window transitions
+        }
+    }
+
+    #region Settings (--cookies-from-browser edge toggle)
+
+    private void LoadSettingsSafe()
+    {
+        try
+        {
+            if (!File.Exists(SettingsFilePath))
+                return;
+
+            foreach (string line in File.ReadAllLines(SettingsFilePath))
+            {
+                if (line.StartsWith("UseEdgeCookies=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string valuePart = line["UseEdgeCookies=".Length..].Trim();
+                    if (bool.TryParse(valuePart, out bool parsed))
+                    {
+                        _useEdgeCookies = parsed;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            _useEdgeCookies = true;
+        }
+    }
+
+    private void SaveSettingsSafe()
+    {
+        try
+        {
+            File.WriteAllText(SettingsFilePath, $"UseEdgeCookies={_useEdgeCookies}{Environment.NewLine}");
+        }
+        catch
+        {
+            // Ignore settings write errors (e.g. read-only directory)
+        }
+    }
+
+    private void OnToggleEdgeCookiesClicked(object? sender, EventArgs e)
+    {
+        _useEdgeCookies = !_useEdgeCookies;
+        SaveSettingsSafe();
+        UpdateEdgeCookiesButtonVisual();
+    }
+
+    private void UpdateEdgeCookiesButtonVisual()
+    {
+        if (_useEdgeCookies)
+        {
+            EdgeCookiesBtn.Text = "Edge Cookies: ON";
+            EdgeCookiesBtn.BackgroundColor = Color.FromArgb("#1B7F3B");
+            ToolTipProperties.SetText(EdgeCookiesBtn, "--cookies-from-browser edge is ENABLED (click to disable)");
+        }
+        else
+        {
+            EdgeCookiesBtn.Text = "Edge Cookies: OFF";
+            EdgeCookiesBtn.BackgroundColor = Color.FromArgb("#555555");
+            ToolTipProperties.SetText(EdgeCookiesBtn, "--cookies-from-browser edge is DISABLED (click to enable)");
+        }
+    }
+
+    #endregion
+
+    #region Startup Old Downloads Prompt & Cleanup
+
+    private void CheckForOldDownloadsOnStartup()
+    {
+        try
+        {
+            string downloadsDirectory = DownloadsDirectory;
+            if (!Directory.Exists(downloadsDirectory))
+                return;
+
+            string[] existingEntries = Directory.GetFileSystemEntries(downloadsDirectory);
+            if (existingEntries.Length == 0)
+                return;
+
+            OldDownloadsDetailLabel.Text = existingEntries.Length == 1
+                ? "1 item was found in the Downloads folder."
+                : $"{existingEntries.Length} items were found in the Downloads folder.";
+
+            OldDownloadsPopupOverlay.IsVisible = true;
+        }
+        catch (Exception ex)
+        {
+            ShowCommandOutputPopup(
+                title: "Error Checking Downloads Folder",
+                subtitle: "Could not inspect the Downloads folder at startup.",
+                historyText: ex.ToString(),
+                isError: true);
+        }
+    }
+
+    private void OnKeepOldDownloadsClicked(object? sender, EventArgs e)
+    {
+        OldDownloadsPopupOverlay.IsVisible = false;
+        FocusUrlEntrySafe();
+    }
+
+    private async void OnDeleteOldDownloadsClicked(object? sender, EventArgs e)
+    {
+        OldDownloadsPopupOverlay.IsVisible = false;
+
+        List<string> failedItems = await Task.Run(ClearDownloads);
+        if (failedItems.Count > 0)
+        {
+            ShowNoticePopup(
+                "Some Files Could Not Be Deleted",
+                $"Could not delete {failedItems.Count} item(s) because they may still be open in another program:\n" +
+                string.Join("\n", failedItems.Take(5)));
+        }
+        else
+        {
+            FocusUrlEntrySafe();
+        }
+    }
+
+    private static List<string> ClearDownloads()
+    {
+        List<string> failed = [];
+        try
+        {
+            string downloadsDirectory = DownloadsDirectory;
+            if (!Directory.Exists(downloadsDirectory))
+                return failed;
+
+            foreach (string file in Directory.GetFiles(downloadsDirectory))
             {
                 try
                 {
+                    FileAttributes attrs = File.GetAttributes(file);
+                    if ((attrs & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
+                    }
                     File.Delete(file);
                 }
-                catch (IOException)
+                catch
                 {
+                    failed.Add(Path.GetFileName(file));
                 }
+            }
+
+            foreach (string dir in Directory.GetDirectories(downloadsDirectory))
+            {
+                try
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+                catch
+                {
+                    failed.Add(Path.GetFileName(dir));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            failed.Add(ex.Message);
+        }
+
+        return failed;
+    }
+
+    #endregion
+
+    #region Download & Update Actions
+
+    private async void OnTrigger(object? sender, EventArgs e)
+    {
+        if (_isBusy || IsAnyPopupOpen)
+            return;
+
+        await ExecuteDownloadAsync();
+    }
+
+    private async void OnUpdateClicked(object? sender, EventArgs e)
+    {
+        if (_isBusy || IsAnyPopupOpen)
+            return;
+
+        CommandResult result = await RunCommandWithUiAsync(
+            displayCommand: "yt-dlp -U",
+            statusTitle: "Updating yt-dlp...");
+
+        if (result.WasCancelled)
+            return;
+
+        if (!result.Succeeded)
+        {
+            ShowCommandOutputPopup(
+                title: "yt-dlp Update Failed",
+                subtitle: "yt-dlp -U exited with an error. Full CMD history is shown below:",
+                historyText: result.FullHistory,
+                isError: true);
+        }
+        else
+        {
+            ShowCommandOutputPopup(
+                title: "yt-dlp Update Complete",
+                subtitle: "Output from yt-dlp -U:",
+                historyText: result.FullHistory,
+                isError: false);
+        }
+    }
+
+    private async Task ExecuteDownloadAsync()
+    {
+        try
+        {
+            string rawUrl = URLEntry.Text?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(rawUrl))
+            {
+                ShowNoticePopup("Missing URL", "Please enter a YouTube URL first.");
+                return;
+            }
+
+            string rawStart = StartTimeEntry.Text?.Trim() ?? string.Empty;
+            string rawEnd = EndTimeEntry.Text?.Trim() ?? string.Empty;
+
+            bool hasStart = !string.IsNullOrWhiteSpace(rawStart);
+            bool hasEnd = !string.IsNullOrWhiteSpace(rawEnd);
+
+            double startSeconds = 0;
+            double endSeconds = 0;
+            string cleanStart = string.Empty;
+            string cleanEnd = string.Empty;
+
+            if (hasStart && !TryParseTimestamp(rawStart, out startSeconds, out cleanStart, out string startError))
+            {
+                ShowNoticePopup("Invalid Start Time", startError);
+                return;
+            }
+
+            if (hasEnd && !TryParseTimestamp(rawEnd, out endSeconds, out cleanEnd, out string endError))
+            {
+                ShowNoticePopup("Invalid End Time", endError);
+                return;
+            }
+
+            var args = new List<string>();
+
+            string safeUrl = rawUrl
+                .Replace("\"", string.Empty)
+                .Replace("\r", string.Empty)
+                .Replace("\n", string.Empty);
+
+            args.Add($"\"{safeUrl}\"");
+
+            if (hasStart || hasEnd)
+            {
+                if (hasStart && hasEnd)
+                {
+                    if (endSeconds <= startSeconds)
+                    {
+                        ShowNoticePopup(
+                            "Invalid Time Range",
+                            $"End time ({cleanEnd}) must be greater than start time ({cleanStart}).");
+                        return;
+                    }
+
+                    args.Add($"--download-sections \"*{cleanStart}-{cleanEnd}\"");
+                }
+                else if (!hasStart && hasEnd)
+                {
+                    if (endSeconds <= 0)
+                    {
+                        ShowNoticePopup(
+                            "Invalid End Time",
+                            "End time must be greater than 0:00.");
+                        return;
+                    }
+
+                    args.Add($"--download-sections \"*0:00-{cleanEnd}\"");
+                }
+                else if (hasStart && !hasEnd)
+                {
+                    args.Add($"--download-sections \"*{cleanStart}-inf\"");
+                }
+            }
+
+            args.Add("--js-runtimes node");
+
+            if (_useEdgeCookies)
+            {
+                args.Add("--cookies-from-browser edge");
+            }
+
+            string displayCommand = $"yt-dlp {string.Join(" ", args)}";
+
+            CommandResult result = await RunCommandWithUiAsync(
+                displayCommand: displayCommand,
+                statusTitle: "Downloading video...");
+
+            if (result.WasCancelled)
+                return;
+
+            if (!result.Succeeded)
+            {
+                ShowCommandOutputPopup(
+                    title: "Download Failed",
+                    subtitle: "yt-dlp failed with an error. Full CMD history is shown below:",
+                    historyText: result.FullHistory,
+                    isError: true);
+                return;
+            }
+
+            URLEntry.Text = string.Empty;
+            StartTimeEntry.Text = string.Empty;
+            EndTimeEntry.Text = string.Empty;
+
+            OpenOrFocusDownloadsFolder();
+            ShowNoticePopup("Download Finished", "Your download has completed successfully.");
+        }
+        catch (Exception ex)
+        {
+            ShowCommandOutputPopup(
+                title: "Download Error",
+                subtitle: "An unexpected error occurred while preparing or running the download:",
+                historyText: ex.ToString(),
+                isError: true);
+        }
+    }
+
+    private static bool TryParseTimestamp(
+        string input,
+        out double totalSeconds,
+        out string normalized,
+        out string errorMessage)
+    {
+        totalSeconds = 0;
+        normalized = string.Empty;
+        errorMessage = string.Empty;
+
+        string trimmed = input.Trim();
+        string[] parts = trimmed.Split(':');
+
+        if (parts.Length is < 1 or > 3)
+        {
+            errorMessage = "Enter timestamps as M:SS (e.g. 27:44) or H:MM:SS (e.g. 1:22:16).";
+            return false;
+        }
+
+        foreach (string part in parts)
+        {
+            if (string.IsNullOrWhiteSpace(part) || part.Contains(' ') || part.Contains('-') || part.Contains('+'))
+            {
+                errorMessage = "Enter timestamps using digits and colons, e.g. 27:44 or 1:22:16.";
+                return false;
+            }
+        }
+
+        if (parts.Length == 1)
+        {
+            if (!double.TryParse(parts[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double sec) || sec < 0)
+            {
+                errorMessage = "Enter timestamps as M:SS (e.g. 27:44) or H:MM:SS (e.g. 1:22:16).";
+                return false;
+            }
+
+            totalSeconds = sec;
+            normalized = trimmed;
+            return true;
+        }
+
+        if (parts.Length == 2)
+        {
+            if (!uint.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out uint minutes) ||
+                !double.TryParse(parts[1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double seconds) ||
+                seconds < 0 || seconds >= 60)
+            {
+                errorMessage = "Enter a valid M:SS timestamp where seconds are 00–59 (e.g. 27:44).";
+                return false;
+            }
+
+            totalSeconds = (minutes * 60.0) + seconds;
+            normalized = trimmed;
+            return true;
+        }
+
+        // parts.Length == 3 (H:MM:SS)
+        if (!uint.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out uint hours) ||
+            !uint.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out uint hrsMinutes) ||
+            hrsMinutes >= 60 ||
+            !double.TryParse(parts[2], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double hrsSeconds) ||
+            hrsSeconds < 0 || hrsSeconds >= 60)
+        {
+            errorMessage = "Enter a valid H:MM:SS timestamp where minutes and seconds are 00–59 (e.g. 1:22:16).";
+            return false;
+        }
+
+        totalSeconds = (hours * 3600.0) + (hrsMinutes * 60.0) + hrsSeconds;
+        normalized = trimmed;
+        return true;
+    }
+
+    #endregion
+
+    #region Error-Safe CMD Process Runner & Output Capture
+
+    private void OnCancelClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            _activeCommandCts?.Cancel();
+        }
+        catch
+        {
+            // Ignore cancellation race
+        }
+    }
+
+    private async Task<CommandResult> RunCommandWithUiAsync(string displayCommand, string statusTitle)
+    {
+        _isBusy = true;
+        using var cts = new CancellationTokenSource();
+        _activeCommandCts = cts;
+
+        SetBusyUiState(isBusy: true, statusTitle: statusTitle, displayCommand: displayCommand);
+
+        try
+        {
+            return await ExecuteCmdProcessAsync(
+                displayCommand: displayCommand,
+                onProgressLine: line =>
+                {
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        if (_isBusy && !string.IsNullOrWhiteSpace(line))
+                        {
+                            StatusOutputLabel.Text = line;
+                        }
+                    });
+                },
+                cancellationToken: cts.Token);
+        }
+        catch (Exception ex)
+        {
+            string fallbackHistory =
+                $"{DownloadsDirectory}> {displayCommand}{Environment.NewLine}{Environment.NewLine}" +
+                $"Failed to execute command:{Environment.NewLine}{ex}";
+
+            return new CommandResult(
+                Succeeded: false,
+                WasCancelled: false,
+                ExitCode: -1,
+                FullHistory: fallbackHistory);
+        }
+        finally
+        {
+            _activeCommandCts = null;
+            _isBusy = false;
+            SetBusyUiState(isBusy: false, statusTitle: string.Empty, displayCommand: string.Empty);
+        }
+    }
+
+    private void SetBusyUiState(bool isBusy, string statusTitle, string displayCommand)
+    {
+        DownloadBtn.IsEnabled = !isBusy;
+        UpdateBtn.IsEnabled = !isBusy;
+        EdgeCookiesBtn.IsEnabled = !isBusy;
+        URLEntry.IsEnabled = !isBusy;
+        StartTimeEntry.IsEnabled = !isBusy;
+        EndTimeEntry.IsEnabled = !isBusy;
+
+        StatusBorder.IsVisible = isBusy;
+        if (isBusy)
+        {
+            StatusTitleLabel.Text = statusTitle;
+            StatusCommandLabel.Text = $"> {displayCommand}";
+            StatusOutputLabel.Text = "Starting CMD.exe...";
+        }
+    }
+
+    private static async Task<CommandResult> ExecuteCmdProcessAsync(
+        string displayCommand,
+        Action<string> onProgressLine,
+        CancellationToken cancellationToken)
+    {
+        string downloadsDirectory = DownloadsDirectory;
+        Directory.CreateDirectory(downloadsDirectory);
+
+        var terminalBuffer = new TerminalHistoryBuffer();
+        string promptHeader = $"{downloadsDirectory}> {displayCommand}";
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = "CMD.exe",
+            Arguments = $"/C {displayCommand}",
+            WorkingDirectory = downloadsDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        psi.Environment["PYTHONIOENCODING"] = "utf-8";
+        psi.Environment["PYTHONUTF8"] = "1";
+
+        using var process = new Process { StartInfo = psi };
+
+        try
+        {
+            process.Start();
+        }
+        catch (Exception ex)
+        {
+            string startErrorHistory =
+                $"{promptHeader}{Environment.NewLine}" +
+                $"ERROR: Failed to start CMD.exe:{Environment.NewLine}{ex}";
+
+            return new CommandResult(
+                Succeeded: false,
+                WasCancelled: false,
+                ExitCode: -1,
+                FullHistory: startErrorHistory);
+        }
+
+        long lastUiTick = 0;
+        void ReportThrottled(string latestLine)
+        {
+            long now = Environment.TickCount64;
+            if (now - Interlocked.Read(ref lastUiTick) >= 75)
+            {
+                Interlocked.Exchange(ref lastUiTick, now);
+                onProgressLine(latestLine);
+            }
+        }
+
+        Task stdoutTask = PumpStreamAsync(process.StandardOutput, isError: false, terminalBuffer, ReportThrottled);
+        Task stderrTask = PumpStreamAsync(process.StandardError, isError: true, terminalBuffer, ReportThrottled);
+
+        bool wasCancelled = false;
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            wasCancelled = true;
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                // Ignore if process already exited while cancelling
+            }
+        }
+
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask);
+        }
+        catch
+        {
+            // Ignore stream teardown errors on process termination
+        }
+
+        int exitCode = -1;
+        try
+        {
+            if (process.HasExited)
+            {
+                exitCode = process.ExitCode;
+            }
+        }
+        catch
+        {
+            // Ignore if exit code is unavailable
+        }
+
+        string capturedOutput = terminalBuffer.BuildFinalText();
+        var fullHistoryBuilder = new StringBuilder();
+        fullHistoryBuilder.AppendLine(promptHeader);
+
+        if (!string.IsNullOrWhiteSpace(capturedOutput))
+        {
+            fullHistoryBuilder.AppendLine(capturedOutput);
+        }
+        else
+        {
+            fullHistoryBuilder.AppendLine("(No console output was produced.)");
+        }
+
+        fullHistoryBuilder.AppendLine();
+        fullHistoryBuilder.Append($"Process exited with code {exitCode}.");
+
+        return new CommandResult(
+            Succeeded: !wasCancelled && exitCode == 0,
+            WasCancelled: wasCancelled,
+            ExitCode: exitCode,
+            FullHistory: fullHistoryBuilder.ToString());
+    }
+
+    private static async Task PumpStreamAsync(
+        StreamReader reader,
+        bool isError,
+        TerminalHistoryBuffer buffer,
+        Action<string> onLatestLine)
+    {
+        char[] chunk = new char[512];
+        while (true)
+        {
+            int readCount = await reader.ReadAsync(chunk, 0, chunk.Length).ConfigureAwait(false);
+            if (readCount <= 0)
+                break;
+
+            string? latestLine = buffer.AppendChunk(chunk.AsSpan(0, readCount), isError);
+            if (!string.IsNullOrWhiteSpace(latestLine))
+            {
+                onLatestLine(latestLine);
             }
         }
     }
 
-    private void OnTrigger(object? sender, EventArgs e) => Execute();
+    private sealed record CommandResult(
+        bool Succeeded,
+        bool WasCancelled,
+        int ExitCode,
+        string FullHistory);
 
-    private void Execute()
+    /// <summary>
+    /// Thread-safe console buffer that preserves chronological stdout/stderr lines while collapsing
+    /// carriage-return (<c>\r</c>) progress updates just like a real CMD terminal window.
+    /// </summary>
+    private sealed class TerminalHistoryBuffer
     {
-        var url = URLEntry.Text;
-        string command = $"/C yt-dlp {url} --js-runtimes node --cookies-from-browser edge";
-        string downloadsDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
-        Directory.CreateDirectory(downloadsDirectory);
+        private readonly object _sync = new();
+        private readonly List<string> _completedLines = [];
+        private readonly StringBuilder _currentLine = new();
+        private bool _pendingCarriageReturn;
+        private bool _currentStreamIsError;
 
-        var processStartInfo = new System.Diagnostics.ProcessStartInfo
+        public string? AppendChunk(ReadOnlySpan<char> chars, bool isError)
         {
-            FileName = "CMD.exe",
-            Arguments = command,
-            UseShellExecute = false,
-            CreateNoWindow = false,
-            WorkingDirectory = downloadsDirectory
-        };
+            lock (_sync)
+            {
+                string? latestNonEmpty = null;
 
-        var process = new System.Diagnostics.Process
+                // Ensure stderr and stdout never overwrite an unfinished line from the other stream
+                if (_currentLine.Length > 0 && _currentStreamIsError != isError)
+                {
+                    string flushed = _currentLine.ToString();
+                    _completedLines.Add(flushed);
+                    if (!string.IsNullOrWhiteSpace(flushed))
+                        latestNonEmpty = flushed;
+
+                    _currentLine.Clear();
+                    _pendingCarriageReturn = false;
+                }
+
+                _currentStreamIsError = isError;
+
+                for (int i = 0; i < chars.Length; i++)
+                {
+                    char c = chars[i];
+                    if (c == '\r')
+                    {
+                        if (i + 1 < chars.Length && chars[i + 1] == '\n')
+                        {
+                            i++;
+                            string line = _currentLine.ToString();
+                            _completedLines.Add(line);
+                            if (!string.IsNullOrWhiteSpace(line))
+                                latestNonEmpty = line;
+
+                            _currentLine.Clear();
+                            _pendingCarriageReturn = false;
+                        }
+                        else
+                        {
+                            string progressSnapshot = _currentLine.ToString();
+                            if (!string.IsNullOrWhiteSpace(progressSnapshot))
+                                latestNonEmpty = progressSnapshot;
+
+                            _pendingCarriageReturn = true;
+                        }
+                    }
+                    else if (c == '\n')
+                    {
+                        string line = _currentLine.ToString();
+                        _completedLines.Add(line);
+                        if (!string.IsNullOrWhiteSpace(line))
+                            latestNonEmpty = line;
+
+                        _currentLine.Clear();
+                        _pendingCarriageReturn = false;
+                    }
+                    else
+                    {
+                        if (_pendingCarriageReturn)
+                        {
+                            _currentLine.Clear();
+                            _pendingCarriageReturn = false;
+                        }
+
+                        _currentLine.Append(c);
+                    }
+                }
+
+                if (_currentLine.Length > 0)
+                {
+                    string active = _currentLine.ToString();
+                    if (!string.IsNullOrWhiteSpace(active))
+                        latestNonEmpty = active;
+                }
+
+                return latestNonEmpty;
+            }
+        }
+
+        public string BuildFinalText()
         {
-            StartInfo = processStartInfo,
-            EnableRaisingEvents = true
-        };
-        process.Exited += OnDownloadFinished;
-        process.Start();
+            lock (_sync)
+            {
+                if (_currentLine.Length > 0)
+                {
+                    _completedLines.Add(_currentLine.ToString());
+                    _currentLine.Clear();
+                    _pendingCarriageReturn = false;
+                }
+
+                return string.Join(Environment.NewLine, _completedLines);
+            }
+        }
     }
 
-    public void OnDownloadFinished(object? sender, EventArgs e)
+    #endregion
+
+    #region Popups (Notice & Full CMD History with Copy)
+
+    private void ShowNoticePopup(string title, string message)
     {
-        if (sender is null) return;
-        var process = (System.Diagnostics.Process)sender;
-        int exitCode = process.ExitCode;
+        NoticeTitleLabel.Text = title;
+        NoticeMessageLabel.Text = message;
+        NoticePopupOverlay.IsVisible = true;
+    }
 
-        MainThread.BeginInvokeOnMainThread(() =>
+    private void OnCloseNoticePopupClicked(object? sender, EventArgs e)
+    {
+        NoticePopupOverlay.IsVisible = false;
+        if (!IsAnyPopupOpen)
         {
-            URLEntry.Text = string.Empty;
-            if (exitCode != 0)
-                DisplayAlert("Download Failed", "There was an error during the download process. Please check the URL and try again.", "OK");
-            else
-                DisplayAlert("Download Finished", "Your download has completed successfully.", "OK");
-        });
+            FocusUrlEntrySafe();
+        }
+    }
 
-        if (exitCode != 0)
-            return;
+    private void ShowCommandOutputPopup(string title, string subtitle, string historyText, bool isError)
+    {
+        OutputPopupTitleLabel.Text = title;
+        OutputPopupTitleLabel.TextColor = isError
+            ? Color.FromArgb("#FF4444")
+            : (Application.Current?.RequestedTheme == AppTheme.Dark ? Colors.White : Colors.Black);
 
+        OutputPopupSubtitleLabel.Text = subtitle;
+        OutputHistoryEditor.Text = historyText;
+        CopyStatusLabel.Text = string.Empty;
+        CopyOutputBtn.Text = "Copy";
+        OutputPopupOverlay.IsVisible = true;
+    }
+
+    private async void OnCopyOutputClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            string textToCopy = OutputHistoryEditor.Text ?? string.Empty;
+            await Clipboard.Default.SetTextAsync(textToCopy);
+
+            CopyOutputBtn.Text = "Copied!";
+            CopyStatusLabel.Text = "Copied CMD history to clipboard.";
+
+            await Task.Delay(2000);
+            if (OutputPopupOverlay.IsVisible)
+            {
+                CopyOutputBtn.Text = "Copy";
+            }
+        }
+        catch (Exception ex)
+        {
+            CopyStatusLabel.Text = $"Could not copy: {ex.Message}";
+        }
+    }
+
+    private void OnCloseOutputPopupClicked(object? sender, EventArgs e)
+    {
+        OutputPopupOverlay.IsVisible = false;
+        CopyStatusLabel.Text = string.Empty;
+        CopyOutputBtn.Text = "Copy";
+
+        if (!IsAnyPopupOpen)
+        {
+            FocusUrlEntrySafe();
+        }
+    }
+
+    #endregion
+
+    #region Open or Focus Downloads Folder
+
+    private void OnOpenDownloadsClicked(object? sender, EventArgs e)
+    {
         OpenOrFocusDownloadsFolder();
     }
 
-
     private void OpenOrFocusDownloadsFolder()
     {
-        string downloadsDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
-
-        // Ensure the directory exists
-        Directory.CreateDirectory(downloadsDirectory);
-
-        // This section checks for an already open Explorer window
-        SHDocVw.ShellWindows shellWindows = new();
-        foreach (SHDocVw.InternetExplorer window in shellWindows)
+        try
         {
-            // Get the folder path from the window's LocationURL
-            string currentPath = new Uri(window.LocationURL).LocalPath;
+            string downloadsDirectory = DownloadsDirectory;
+
+            // Ensure the directory exists
+            Directory.CreateDirectory(downloadsDirectory);
 
             // Normalize both paths for comparison
-            string normalizedDownloadsPath = Path.GetFullPath(downloadsDirectory);
-            string normalizedCurrentPath = Path.GetFullPath(currentPath);
+            string normalizedDownloadsPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(downloadsDirectory));
 
-
-            // This check is a bit tricky; often, the window's location is a UNC path.
-            // It's best to normalize both paths for comparison.
-            if (string.Equals(normalizedCurrentPath, normalizedDownloadsPath, StringComparison.OrdinalIgnoreCase))
+            try
             {
-                // Found a matching window, now bring it to the foreground
-                IntPtr windowHandle = (IntPtr)window.HWND;
-
-                // Restore and focus the window
-                if (IsIconic(windowHandle))
+                // This section checks for an already open Explorer window
+                SHDocVw.ShellWindows shellWindows = new();
+                foreach (object? item in shellWindows)
                 {
-                    ShowWindow(windowHandle, SW_RESTORE);
+                    if (item is not SHDocVw.InternetExplorer window)
+                        continue;
+
+                    try
+                    {
+                        string? locationUrl = window.LocationURL;
+                        if (string.IsNullOrWhiteSpace(locationUrl))
+                            continue;
+
+                        // Get the folder path from the window's LocationURL
+                        if (!Uri.TryCreate(locationUrl, UriKind.Absolute, out Uri? uri) || !uri.IsFile)
+                            continue;
+
+                        string normalizedCurrentPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(uri.LocalPath));
+
+                        // This check is a bit tricky; often, the window's location is a UNC path.
+                        // It's best to normalize both paths for comparison.
+                        if (string.Equals(normalizedCurrentPath, normalizedDownloadsPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Found a matching window, now bring it to the foreground
+                            IntPtr windowHandle = (IntPtr)window.HWND;
+
+                            // Restore and focus the window
+                            if (IsIconic(windowHandle))
+                            {
+                                ShowWindow(windowHandle, SW_RESTORE);
+                            }
+                            SetForegroundWindow(windowHandle);
+
+                            // Exit the method, no need to open a new window
+                            return;
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore Explorer windows that do not expose a valid file path or closed mid-iteration
+                    }
                 }
-                SetForegroundWindow(windowHandle);
-
-
-                // Exit the method, no need to open a new window
-                return;
             }
-        }
+            catch
+            {
+                // Fall back to launching a new Explorer window if ShellWindows COM query fails
+            }
 
-        // If no window was found, open a new one
-        Process.Start("explorer.exe", downloadsDirectory);
+            // If no window was found, open a new one
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"\"{normalizedDownloadsPath}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowCommandOutputPopup(
+                title: "Failed to Open Downloads Folder",
+                subtitle: "Could not open or focus the Downloads folder in File Explorer:",
+                historyText: ex.ToString(),
+                isError: true);
+        }
     }
 
     // WinAPI imports for focusing a window
@@ -160,4 +1006,6 @@ public partial class MainPage : ContentPage
     private static partial bool IsIconic(IntPtr hWnd);
 
     private const int SW_RESTORE = 9;
+
+    #endregion
 }

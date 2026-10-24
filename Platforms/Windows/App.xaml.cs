@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml;
 
 // To learn more about WinUI, the WinUI project structure,
 // and more about our project templates, see: http://aka.ms/winui-project-info.
@@ -17,6 +17,11 @@ namespace YTDLPGUI.WinUI
         public App()
         {
             this.InitializeComponent();
+            this.UnhandledException += (_, e) =>
+            {
+                e.Handled = true;
+                YTDLPGUI.App.NotifyUnhandledError("Unhandled UI Error", e.Exception?.ToString() ?? e.Message);
+            };
         }
 
         protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();

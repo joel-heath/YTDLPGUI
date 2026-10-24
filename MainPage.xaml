@@ -1,33 +1,323 @@
-﻿<?xml version="1.0" encoding="utf-8" ?>
+<?xml version="1.0" encoding="utf-8" ?>
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="YTDLPGUI.MainPage">
 
-    <ScrollView>
-        <VerticalStackLayout
-            Padding="30,0"
-            Spacing="25">
-            <Image
-                Source="banner.png"
-                HeightRequest="185"
-                Aspect="AspectFit" />
+    <Grid>
+        <!-- Main Interface Layer -->
+        <Grid RowDefinitions="Auto,*">
 
-            <Entry
-                x:Name="URLEntry"
-                Placeholder="YouTube URL"
-                Completed="OnTrigger"
-                Loaded="OnURLEntryLoaded" />
+            <!-- Top Corner Utility Buttons -->
+            <Grid Grid.Row="0"
+                  Padding="16,12,16,4"
+                  ColumnDefinitions="*,Auto">
+                <HorizontalStackLayout Grid.Column="1"
+                                       Spacing="10">
+                    <Button x:Name="EdgeCookiesBtn"
+                            Text="Edge Cookies: ON"
+                            TextColor="{StaticResource White}"
+                            BackgroundColor="#1B7F3B"
+                            FontSize="13"
+                            Padding="12,6"
+                            MinimumHeightRequest="36"
+                            HeightRequest="36"
+                            ToolTipProperties.Text="Toggle the --cookies-from-browser edge flag"
+                            SemanticProperties.Hint="Toggles passing Edge browser cookies to yt-dlp"
+                            Clicked="OnToggleEdgeCookiesClicked" />
 
-            <Button
-                x:Name="DownloadBtn"
-                Text="Download"
-                TextColor="{StaticResource White}"
-                SemanticProperties.Hint="Begins downloading the specified YouTube video"
-                Clicked="OnTrigger"
-                HorizontalOptions="Fill" />
-            
-            
-        </VerticalStackLayout>
-    </ScrollView>
+                    <Button x:Name="UpdateBtn"
+                            Text="Update yt-dlp"
+                            TextColor="{StaticResource White}"
+                            BackgroundColor="{StaticResource Gray600}"
+                            FontSize="13"
+                            Padding="12,6"
+                            MinimumHeightRequest="36"
+                            HeightRequest="36"
+                            ToolTipProperties.Text="Run yt-dlp -U"
+                            SemanticProperties.Hint="Updates yt-dlp using yt-dlp -U"
+                            Clicked="OnUpdateClicked" />
+                </HorizontalStackLayout>
+            </Grid>
+
+            <!-- Main Form Content -->
+            <ScrollView Grid.Row="1">
+                <VerticalStackLayout Padding="30,10,30,30"
+                                     Spacing="20"
+                                     MaximumWidthRequest="760">
+                    <Image Source="banner.png"
+                           HeightRequest="175"
+                           Aspect="AspectFit" />
+
+                    <Entry x:Name="URLEntry"
+                           Placeholder="YouTube URL"
+                           PlaceholderColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray400}}"
+                           ClearButtonVisibility="WhileEditing"
+                           Completed="OnTrigger"
+                           Loaded="OnURLEntryLoaded" />
+
+                    <!-- Optional Start & End Times -->
+                    <Grid ColumnDefinitions="*,*"
+                          ColumnSpacing="16">
+                        <VerticalStackLayout Grid.Column="0"
+                                             Spacing="6">
+                            <Label Text="Start Time (optional)"
+                                   FontSize="12"
+                                   TextColor="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}" />
+                            <Entry x:Name="StartTimeEntry"
+                                   Placeholder="e.g. 27:44 or 1:22:16"
+                                   PlaceholderColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray400}}"
+                                   ClearButtonVisibility="WhileEditing"
+                                   Completed="OnTrigger" />
+                        </VerticalStackLayout>
+
+                        <VerticalStackLayout Grid.Column="1"
+                                             Spacing="6">
+                            <Label Text="End Time (optional)"
+                                   FontSize="12"
+                                   TextColor="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}" />
+                            <Entry x:Name="EndTimeEntry"
+                                   Placeholder="e.g. 29:10 or 1:25:00"
+                                   PlaceholderColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray400}}"
+                                   ClearButtonVisibility="WhileEditing"
+                                   Completed="OnTrigger" />
+                        </VerticalStackLayout>
+                    </Grid>
+
+                    <!-- Action Buttons -->
+                    <VerticalStackLayout Spacing="12">
+                        <Button x:Name="DownloadBtn"
+                                Text="Download"
+                                TextColor="{StaticResource White}"
+                                FontAttributes="Bold"
+                                SemanticProperties.Hint="Begins downloading the specified YouTube video"
+                                Clicked="OnTrigger"
+                                HorizontalOptions="Fill" />
+
+                        <Button x:Name="OpenDownloadsBtn"
+                                Text="Open Downloads Folder"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource White}}"
+                                SemanticProperties.Hint="Opens or focuses the Downloads folder in File Explorer"
+                                Clicked="OnOpenDownloadsClicked"
+                                HorizontalOptions="Fill" />
+                    </VerticalStackLayout>
+
+                    <!-- Live Command Progress Card -->
+                    <Border x:Name="StatusBorder"
+                            IsVisible="False"
+                            StrokeShape="RoundRectangle 8"
+                            Padding="14,12"
+                            BackgroundColor="{AppThemeBinding Light={StaticResource Gray100}, Dark={StaticResource Gray900}}">
+                        <VerticalStackLayout Spacing="8">
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  ColumnSpacing="10">
+                                <ActivityIndicator Grid.Column="0"
+                                                   IsRunning="True"
+                                                   WidthRequest="18"
+                                                   HeightRequest="18"
+                                                   VerticalOptions="Center" />
+                                <Label x:Name="StatusTitleLabel"
+                                       Grid.Column="1"
+                                       Text="Running yt-dlp..."
+                                       FontAttributes="Bold"
+                                       VerticalOptions="Center" />
+                                <Button x:Name="CancelBtn"
+                                        Grid.Column="2"
+                                        Text="Cancel"
+                                        TextColor="{StaticResource White}"
+                                        BackgroundColor="{StaticResource Gray600}"
+                                        FontSize="12"
+                                        Padding="10,4"
+                                        MinimumHeightRequest="30"
+                                        HeightRequest="30"
+                                        Clicked="OnCancelClicked" />
+                            </Grid>
+
+                            <Label x:Name="StatusCommandLabel"
+                                   FontFamily="Consolas"
+                                   FontSize="12"
+                                   TextColor="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}"
+                                   LineBreakMode="TailTruncation" />
+
+                            <Label x:Name="StatusOutputLabel"
+                                   FontFamily="Consolas"
+                                   FontSize="12"
+                                   LineBreakMode="TailTruncation" />
+                        </VerticalStackLayout>
+                    </Border>
+                </VerticalStackLayout>
+            </ScrollView>
+        </Grid>
+
+        <!-- Startup Old Downloads Prompt Popup -->
+        <Grid x:Name="OldDownloadsPopupOverlay"
+              IsVisible="False"
+              BackgroundColor="#99000000"
+              InputTransparent="False">
+            <Border HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    Margin="24"
+                    MaximumWidthRequest="440"
+                    MinimumWidthRequest="320"
+                    Padding="24"
+                    StrokeShape="RoundRectangle 12"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Gray900}}">
+                <VerticalStackLayout Spacing="16">
+                    <Label Text="Old Downloads Detected"
+                           FontSize="18"
+                           FontAttributes="Bold" />
+
+                    <Label Text="Old downloads detected, delete them?"
+                           FontSize="15"
+                           LineBreakMode="WordWrap" />
+
+                    <Label x:Name="OldDownloadsDetailLabel"
+                           FontSize="13"
+                           TextColor="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}"
+                           LineBreakMode="WordWrap" />
+
+                    <HorizontalStackLayout HorizontalOptions="End"
+                                           Spacing="12"
+                                           Margin="0,4,0,0">
+                        <Button x:Name="KeepOldDownloadsBtn"
+                                Text="No"
+                                MinimumWidthRequest="80"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource White}}"
+                                Clicked="OnKeepOldDownloadsClicked" />
+
+                        <Button x:Name="DeleteOldDownloadsBtn"
+                                Text="Yes"
+                                MinimumWidthRequest="80"
+                                TextColor="{StaticResource White}"
+                                Clicked="OnDeleteOldDownloadsClicked" />
+                    </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- Simple Notice Popup -->
+        <Grid x:Name="NoticePopupOverlay"
+              IsVisible="False"
+              BackgroundColor="#99000000"
+              InputTransparent="False">
+            <Border HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    Margin="24"
+                    MaximumWidthRequest="460"
+                    MinimumWidthRequest="320"
+                    Padding="24"
+                    StrokeShape="RoundRectangle 12"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Gray900}}">
+                <VerticalStackLayout Spacing="16">
+                    <Label x:Name="NoticeTitleLabel"
+                           FontSize="18"
+                           FontAttributes="Bold" />
+
+                    <Label x:Name="NoticeMessageLabel"
+                           FontSize="14"
+                           LineBreakMode="WordWrap" />
+
+                    <HorizontalStackLayout HorizontalOptions="End"
+                                           Margin="0,4,0,0">
+                        <Button x:Name="NoticeOkBtn"
+                                Text="OK"
+                                MinimumWidthRequest="90"
+                                TextColor="{StaticResource White}"
+                                Clicked="OnCloseNoticePopupClicked" />
+                    </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- Full CMD History / Error / Output Popup -->
+        <Grid x:Name="OutputPopupOverlay"
+              IsVisible="False"
+              BackgroundColor="#AA000000"
+              InputTransparent="False">
+            <Border HorizontalOptions="Fill"
+                    VerticalOptions="Fill"
+                    Margin="28"
+                    MaximumWidthRequest="880"
+                    MaximumHeightRequest="620"
+                    Padding="20"
+                    StrokeShape="RoundRectangle 12"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Gray900}}">
+                <Grid RowDefinitions="Auto,Auto,*,Auto"
+                      RowSpacing="12">
+
+                    <Grid Grid.Row="0"
+                          ColumnDefinitions="*,Auto"
+                          ColumnSpacing="12">
+                        <Label x:Name="OutputPopupTitleLabel"
+                               Grid.Column="0"
+                               Text="yt-dlp Command Output"
+                               FontSize="18"
+                               FontAttributes="Bold"
+                               VerticalOptions="Center" />
+
+                        <Button Grid.Column="1"
+                                Text="✕"
+                                FontSize="14"
+                                Padding="10,4"
+                                MinimumWidthRequest="36"
+                                MinimumHeightRequest="34"
+                                HeightRequest="34"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource White}}"
+                                Clicked="OnCloseOutputPopupClicked" />
+                    </Grid>
+
+                    <Label x:Name="OutputPopupSubtitleLabel"
+                           Grid.Row="1"
+                           FontSize="13"
+                           TextColor="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}"
+                           LineBreakMode="WordWrap" />
+
+                    <Border Grid.Row="2"
+                            StrokeShape="RoundRectangle 8"
+                            Padding="10"
+                            BackgroundColor="{AppThemeBinding Light=#F5F5F5, Dark=#111111}"
+                            Stroke="{AppThemeBinding Light={StaticResource Gray300}, Dark={StaticResource Gray600}}">
+                        <Editor x:Name="OutputHistoryEditor"
+                                IsReadOnly="True"
+                                AutoSize="Disabled"
+                                FontFamily="Consolas"
+                                FontSize="12.5"
+                                TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark=#EAEAEA}"
+                                BackgroundColor="Transparent"
+                                HorizontalOptions="Fill"
+                                VerticalOptions="Fill" />
+                    </Border>
+
+                    <Grid Grid.Row="3"
+                          ColumnDefinitions="*,Auto,Auto"
+                          ColumnSpacing="10">
+                        <Label x:Name="CopyStatusLabel"
+                               Grid.Column="0"
+                               Text=""
+                               FontSize="13"
+                               TextColor="#1B7F3B"
+                               VerticalOptions="Center" />
+
+                        <Button x:Name="CopyOutputBtn"
+                                Grid.Column="1"
+                                Text="Copy"
+                                MinimumWidthRequest="100"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource White}}"
+                                Clicked="OnCopyOutputClicked" />
+
+                        <Button x:Name="CloseOutputBtn"
+                                Grid.Column="2"
+                                Text="Close"
+                                MinimumWidthRequest="100"
+                                TextColor="{StaticResource White}"
+                                Clicked="OnCloseOutputPopupClicked" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
 
 </ContentPage>
