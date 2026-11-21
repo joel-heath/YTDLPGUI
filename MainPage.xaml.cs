@@ -7,6 +7,13 @@ namespace YTDLPGUI;
 
 public partial class MainPage : ContentPage
 {
+    private enum AudioDownloadFormat
+    {
+        Untouched,
+        M4aAac,
+        Wav
+    }
+
     private bool _useEdgeCookies = true;
     private bool _hasCheckedOldDownloads;
     private bool _isBusy;
@@ -25,6 +32,7 @@ public partial class MainPage : ContentPage
         InitializeComponent();
         LoadSettingsSafe();
         UpdateEdgeCookiesButtonVisual();
+        UpdateAudioFormatOptionsState();
     }
 
     private void OnURLEntryLoaded(object? sender, EventArgs e)
@@ -162,6 +170,54 @@ public partial class MainPage : ContentPage
             EdgeCookiesBtn.BackgroundColor = Color.FromArgb("#555555");
             ToolTipProperties.SetText(EdgeCookiesBtn, "--cookies-from-browser edge is DISABLED (click to enable)");
         }
+    }
+
+    #endregion
+
+    #region Download Options (Audio only / Audio format)
+
+    private void OnAudioOnlyCheckedChanged(object? sender, CheckedChangedEventArgs e)
+    {
+        UpdateAudioFormatOptionsState();
+    }
+
+    private void OnAudioOnlyLabelTapped(object? sender, TappedEventArgs e)
+    {
+        if (AudioOnlyCheckBox.IsEnabled)
+        {
+            AudioOnlyCheckBox.IsChecked = !AudioOnlyCheckBox.IsChecked;
+        }
+    }
+
+    private AudioDownloadFormat GetSelectedAudioFormat()
+    {
+        if (ConvertToM4aRadio.IsChecked)
+            return AudioDownloadFormat.M4aAac;
+
+        if (ConvertToWavRadio.IsChecked)
+            return AudioDownloadFormat.Wav;
+
+        return AudioDownloadFormat.Untouched;
+    }
+
+    private void UpdateAudioFormatOptionsState()
+    {
+        bool audioOnly = AudioOnlyCheckBox.IsChecked;
+        AudioFormatOptionsContainer.IsVisible = audioOnly;
+
+        if (audioOnly &&
+            !LeaveAudioUntouchedRadio.IsChecked &&
+            !ConvertToM4aRadio.IsChecked &&
+            !ConvertToWavRadio.IsChecked)
+        {
+            ConvertToM4aRadio.IsChecked = true;
+        }
+
+        bool optionsEnabled = !_isBusy && audioOnly;
+        LeaveAudioUntouchedRadio.IsEnabled = optionsEnabled;
+        ConvertToM4aRadio.IsEnabled = optionsEnabled;
+        ConvertToWavRadio.IsEnabled = optionsEnabled;
+        AudioFormatOptionsContainer.Opacity = optionsEnabled ? 1.0 : 0.4;
     }
 
     #endregion
@@ -342,7 +398,7 @@ public partial class MainPage : ContentPage
                 return;
             }
 
-            var args = new List<string>();
+            List<string> args = [];
 
             string safeUrl = rawUrl
                 .Replace("\"", string.Empty)
@@ -383,6 +439,30 @@ public partial class MainPage : ContentPage
                 }
             }
 
+            bool audioOnly = AudioOnlyCheckBox.IsChecked;
+            if (audioOnly)
+            {
+                switch (GetSelectedAudioFormat())
+                {
+                    case AudioDownloadFormat.M4aAac:
+                        args.Add("-x");
+                        args.Add("--audio-format m4a");
+                        args.Add("--audio-quality 256K");
+                        args.Add("--ppa \"ExtractAudio+ffmpeg_o:-profile:a aac_low -movflags +faststart\"");
+                        args.Add("--ppa \"FixupM4a+ffmpeg_o:-movflags +faststart\"");
+                        break;
+
+                    case AudioDownloadFormat.Wav:
+                        args.Add("-x --audio-format wav");
+                        break;
+
+                    case AudioDownloadFormat.Untouched:
+                    default:
+                        args.Add("-f bestaudio");
+                        break;
+                }
+            }
+
             args.Add("--js-runtimes node");
 
             if (_useEdgeCookies)
@@ -394,7 +474,7 @@ public partial class MainPage : ContentPage
 
             CommandResult result = await RunCommandWithUiAsync(
                 displayCommand: displayCommand,
-                statusTitle: "Downloading video...");
+                statusTitle: audioOnly ? "Downloading audio..." : "Downloading video...");
 
             if (result.WasCancelled)
                 return;
@@ -566,6 +646,8 @@ public partial class MainPage : ContentPage
         URLEntry.IsEnabled = !isBusy;
         StartTimeEntry.IsEnabled = !isBusy;
         EndTimeEntry.IsEnabled = !isBusy;
+        AudioOnlyCheckBox.IsEnabled = !isBusy;
+        UpdateAudioFormatOptionsState();
 
         StatusBorder.IsVisible = isBusy;
         if (isBusy)

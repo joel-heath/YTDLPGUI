@@ -83,6 +83,52 @@
                         </VerticalStackLayout>
                     </Grid>
 
+                    <!-- Download Options -->
+                    <VerticalStackLayout Spacing="4">
+                        <HorizontalStackLayout Spacing="4">
+                            <CheckBox x:Name="AudioOnlyCheckBox"
+                                      VerticalOptions="Center"
+                                      ToolTipProperties.Text="Download audio only"
+                                      SemanticProperties.Description="Audio only"
+                                      CheckedChanged="OnAudioOnlyCheckedChanged" />
+                            <Label Text="Audio only"
+                                   VerticalOptions="Center">
+                                <Label.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnAudioOnlyLabelTapped" />
+                                </Label.GestureRecognizers>
+                            </Label>
+                        </HorizontalStackLayout>
+
+                        <VerticalStackLayout x:Name="AudioFormatOptionsContainer"
+                                             Spacing="2"
+                                             Margin="28,0,0,0"
+                                             IsVisible="False"
+                                             Opacity="0.4">
+                            <RadioButton x:Name="LeaveAudioUntouchedRadio"
+                                         GroupName="AudioFormatOptions"
+                                         Content="Leave audio untouched"
+                                         IsEnabled="False"
+                                         VerticalOptions="Center"
+                                         ToolTipProperties.Text="Uses -f bestaudio without re-encoding"
+                                         SemanticProperties.Description="Leave audio untouched" />
+                            <RadioButton x:Name="ConvertToM4aRadio"
+                                         GroupName="AudioFormatOptions"
+                                         Content="Convert to m4a aac"
+                                         IsChecked="True"
+                                         IsEnabled="False"
+                                         VerticalOptions="Center"
+                                         ToolTipProperties.Text="Uses -x --audio-format m4a (256k AAC-LC with faststart moov atom)"
+                                         SemanticProperties.Description="Convert to m4a aac" />
+                            <RadioButton x:Name="ConvertToWavRadio"
+                                         GroupName="AudioFormatOptions"
+                                         Content="Convert to wav"
+                                         IsEnabled="False"
+                                         VerticalOptions="Center"
+                                         ToolTipProperties.Text="Uses -x --audio-format wav instead of -f bestaudio"
+                                         SemanticProperties.Description="Convert to wav" />
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+
                     <!-- Action Buttons -->
                     <VerticalStackLayout Spacing="12">
                         <Button x:Name="DownloadBtn"
