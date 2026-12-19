@@ -1,8 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<!--<TargetFrameworks>net9.0-android;net9.0-ios;net9.0-maccatalyst</TargetFrameworks>-->
-		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net9.0-windows10.0.19041.0</TargetFrameworks>
+		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">net10.0-windows10.0.19041.0</TargetFrameworks>
 		<!-- Uncomment to also build the tizen app. You will need to install tizen by following this: https://github.com/Samsung/Tizen.NET -->
 		<!-- <TargetFrameworks>$(TargetFrameworks);net9.0-tizen</TargetFrameworks> -->
 
@@ -60,29 +59,15 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <COMReference Include="Shell32">
-	    <WrapperTool>tlbimp</WrapperTool>
-	    <VersionMinor>0</VersionMinor>
-	    <VersionMajor>1</VersionMajor>
-	    <Guid>50a7e9b0-70ef-11d1-b75a-00a0c90564fe</Guid>
-	    <Lcid>0</Lcid>
-	    <Isolated>false</Isolated>
-	    <EmbedInteropTypes>true</EmbedInteropTypes>
-	  </COMReference>
-	  <COMReference Include="SHDocVw">
-	    <WrapperTool>tlbimp</WrapperTool>
-	    <VersionMinor>1</VersionMinor>
-	    <VersionMajor>1</VersionMajor>
-	    <Guid>eab22ac0-30c1-11cf-a7eb-0000c05bae0b</Guid>
-	    <Lcid>0</Lcid>
-	    <Isolated>false</Isolated>
-	    <EmbedInteropTypes>true</EmbedInteropTypes>
-	  </COMReference>
+		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0" />
 	</ItemGroup>
 
-	<ItemGroup>
-		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
-		<PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.0" />
-	</ItemGroup>
+	<Target Name="DeployReleaseToProgramFiles"
+	        AfterTargets="Build"
+	        Condition="'$(Configuration)' == 'Release' and '$(TargetFramework)' != '' and '$(DesignTimeBuild)' != 'true' and '$(SkipReleaseDeploy)' != 'true' and $([MSBuild]::IsOSPlatform('windows'))">
+		<Message Importance="high" Text="Deploying YTDLPGUI Release build to C:\Program Files\YTDLPGUI\..." />
+		<Exec Command="pwsh -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Deploy-YTDLPGUI.ps1&quot; -SourceDir &quot;$(TargetDir.TrimEnd('\'))&quot;" />
+	</Target>
 
 </Project>

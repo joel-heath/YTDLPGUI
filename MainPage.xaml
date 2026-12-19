@@ -36,6 +36,18 @@
                             ToolTipProperties.Text="Run yt-dlp -U"
                             SemanticProperties.Hint="Updates yt-dlp using yt-dlp -U"
                             Clicked="OnUpdateClicked" />
+
+                    <Button x:Name="SettingsBtn"
+                            Text="Settings"
+                            TextColor="{StaticResource White}"
+                            BackgroundColor="{StaticResource Gray600}"
+                            FontSize="13"
+                            Padding="12,6"
+                            MinimumHeightRequest="36"
+                            HeightRequest="36"
+                            ToolTipProperties.Text="Configure Downloads folder and app settings"
+                            SemanticProperties.Hint="Opens app settings"
+                            Clicked="OnSettingsClicked" />
                 </HorizontalStackLayout>
             </Grid>
 
@@ -272,6 +284,93 @@
                                 TextColor="{StaticResource White}"
                                 Clicked="OnCloseNoticePopupClicked" />
                     </HorizontalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- Settings Popup -->
+        <Grid x:Name="SettingsPopupOverlay"
+              IsVisible="False"
+              BackgroundColor="#99000000"
+              InputTransparent="False">
+            <Border HorizontalOptions="Center"
+                    VerticalOptions="Center"
+                    Margin="24"
+                    MaximumWidthRequest="580"
+                    MinimumWidthRequest="420"
+                    Padding="24"
+                    StrokeShape="RoundRectangle 12"
+                    BackgroundColor="{AppThemeBinding Light={StaticResource White}, Dark={StaticResource Gray900}}">
+                <VerticalStackLayout Spacing="14">
+                    <Label Text="Settings"
+                           FontSize="18"
+                           FontAttributes="Bold" />
+
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Downloads Folder"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{AppThemeBinding Light={StaticResource Gray600}, Dark={StaticResource Gray300}}" />
+
+                        <Grid ColumnDefinitions="*,Auto"
+                              ColumnSpacing="10">
+                            <Entry x:Name="DownloadsFolderEntry"
+                                   Grid.Column="0"
+                                   Placeholder="e.g. D:\Cache\Apps\YTDLPGUI"
+                                   PlaceholderColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray400}}"
+                                   ClearButtonVisibility="WhileEditing" />
+
+                            <Button x:Name="BrowseDownloadsFolderBtn"
+                                    Grid.Column="1"
+                                    Text="Browse..."
+                                    BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                    TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource White}}"
+                                    Clicked="OnBrowseDownloadsFolderClicked" />
+                        </Grid>
+
+                        <Label Text="Supports environment variables like %LOCALAPPDATA%. Leave blank to use the default folder."
+                               FontSize="12"
+                               TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray400}}"
+                               LineBreakMode="WordWrap" />
+
+                        <Label x:Name="SettingsFileInfoLabel"
+                               FontSize="11.5"
+                               FontFamily="Consolas"
+                               TextColor="{AppThemeBinding Light={StaticResource Gray500}, Dark={StaticResource Gray400}}"
+                               LineBreakMode="CharacterWrap" />
+
+                        <Label x:Name="SettingsErrorLabel"
+                               IsVisible="False"
+                               FontSize="12.5"
+                               TextColor="#FF4444"
+                               LineBreakMode="WordWrap" />
+                    </VerticalStackLayout>
+
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto"
+                          ColumnSpacing="10"
+                          Margin="0,6,0,0">
+                        <Button x:Name="ResetSettingsBtn"
+                                Grid.Column="0"
+                                Text="Reset Default"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource White}}"
+                                Clicked="OnResetDownloadsFolderClicked" />
+
+                        <Button x:Name="CancelSettingsBtn"
+                                Grid.Column="2"
+                                Text="Cancel"
+                                MinimumWidthRequest="90"
+                                BackgroundColor="{AppThemeBinding Light={StaticResource Gray200}, Dark={StaticResource Gray600}}"
+                                TextColor="{AppThemeBinding Light={StaticResource Gray950}, Dark={StaticResource White}}"
+                                Clicked="OnCancelSettingsClicked" />
+
+                        <Button x:Name="SaveSettingsBtn"
+                                Grid.Column="3"
+                                Text="Save"
+                                MinimumWidthRequest="90"
+                                TextColor="{StaticResource White}"
+                                Clicked="OnSaveSettingsClicked" />
+                    </Grid>
                 </VerticalStackLayout>
             </Border>
         </Grid>

@@ -15,16 +15,29 @@ public partial class MainPage : ContentPage
     }
 
     private bool _useEdgeCookies = true;
+    private string _configuredDownloadsDirectory = string.Empty;
     private bool _hasCheckedOldDownloads;
     private bool _isBusy;
     private CancellationTokenSource? _activeCommandCts;
 
-    private static string DownloadsDirectory => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Downloads");
-    private static string SettingsFilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt");
+    private static string AppConfigDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YTDLPGUI");
+
+    private static string SettingsFilePath =>
+        Path.Combine(AppConfigDirectory, "settings.txt");
+
+    private static string LegacySettingsFilePath =>
+        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.txt");
+
+    private static string DefaultDownloadsDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "YTDLPGUI", "Downloads");
+
+    private string DownloadsDirectory => ResolveDownloadsDirectory(_configuredDownloadsDirectory);
 
     private bool IsAnyPopupOpen =>
         OldDownloadsPopupOverlay.IsVisible ||
         NoticePopupOverlay.IsVisible ||
+        SettingsPopupOverlay.IsVisible ||
         OutputPopupOverlay.IsVisible;
 
     public MainPage()
@@ -32,6 +45,7 @@ public partial class MainPage : ContentPage
         InitializeComponent();
         LoadSettingsSafe();
         UpdateEdgeCookiesButtonVisual();
+        UpdateDownloadsFolderUi();
         UpdateAudioFormatOptionsState();
     }
 
@@ -110,16 +124,94 @@ public partial class MainPage : ContentPage
         }
     }
 
-    #region Settings (--cookies-from-browser edge toggle)
+    #region Settings (Edge cookies & Downloads folder)
+
+    private static string ResolveDownloadsDirectory(string? configuredPath)
+    {
+        if (TryValidateDownloadsDirectory(configuredPath, out string resolvedPath, out _))
+        {
+            return resolvedPath;
+        }
+
+        return DefaultDownloadsDirectory;
+    }
+
+    private static bool TryValidateDownloadsDirectory(string? rawInput, out string resolvedPath, out string errorMessage)
+    {
+        errorMessage = string.Empty;
+        string trimmed = (rawInput ?? string.Empty).Trim().Trim('"');
+
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            resolvedPath = DefaultDownloadsDirectory;
+            return true;
+        }
+
+        string expanded = Environment.ExpandEnvironmentVariables(trimmed);
+
+        if (!Path.IsPathFullyQualified(expanded))
+        {
+            resolvedPath = string.Empty;
+            errorMessage = "Please enter an absolute folder path (e.g. D:\\Cache\\Apps\\YTDLPGUI or %LOCALAPPDATA%\\Programs\\YTDLPGUI\\Downloads).";
+            return false;
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(expanded));
+        }
+        catch (Exception ex)
+        {
+            resolvedPath = string.Empty;
+            errorMessage = $"Invalid folder path: {ex.Message}";
+            return false;
+        }
+
+        string? pathRoot = Path.GetPathRoot(fullPath);
+        if (!string.IsNullOrEmpty(pathRoot) &&
+            string.Equals(fullPath, Path.TrimEndingDirectorySeparator(pathRoot), StringComparison.OrdinalIgnoreCase))
+        {
+            resolvedPath = string.Empty;
+            errorMessage = "Please choose a subfolder rather than a drive root.";
+            return false;
+        }
+
+        string[] protectedRoots =
+        [
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+        ];
+
+        foreach (string protectedRoot in protectedRoots)
+        {
+            if (!string.IsNullOrWhiteSpace(protectedRoot) &&
+                string.Equals(fullPath, Path.TrimEndingDirectorySeparator(Path.GetFullPath(protectedRoot)), StringComparison.OrdinalIgnoreCase))
+            {
+                resolvedPath = string.Empty;
+                errorMessage = $"Please choose a dedicated subfolder instead of \"{protectedRoot}\".";
+                return false;
+            }
+        }
+
+        resolvedPath = fullPath;
+        return true;
+    }
 
     private void LoadSettingsSafe()
     {
         try
         {
-            if (!File.Exists(SettingsFilePath))
+            string? pathToRead = File.Exists(SettingsFilePath)
+                ? SettingsFilePath
+                : (File.Exists(LegacySettingsFilePath) ? LegacySettingsFilePath : null);
+
+            if (pathToRead is null)
                 return;
 
-            foreach (string line in File.ReadAllLines(SettingsFilePath))
+            foreach (string line in File.ReadAllLines(pathToRead))
             {
                 if (line.StartsWith("UseEdgeCookies=", StringComparison.OrdinalIgnoreCase))
                 {
@@ -129,30 +221,54 @@ public partial class MainPage : ContentPage
                         _useEdgeCookies = parsed;
                     }
                 }
+                else if (line.StartsWith("DownloadsDirectory=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string valuePart = line["DownloadsDirectory=".Length..].Trim();
+                    if (TryValidateDownloadsDirectory(valuePart, out _, out _))
+                    {
+                        _configuredDownloadsDirectory = valuePart;
+                    }
+                }
             }
         }
         catch
         {
             _useEdgeCookies = true;
+            _configuredDownloadsDirectory = string.Empty;
         }
     }
 
-    private void SaveSettingsSafe()
+    private bool SaveSettingsSafe(out string? errorMessage)
     {
+        errorMessage = null;
         try
         {
-            File.WriteAllText(SettingsFilePath, $"UseEdgeCookies={_useEdgeCookies}{Environment.NewLine}");
+            Directory.CreateDirectory(AppConfigDirectory);
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"UseEdgeCookies={_useEdgeCookies}");
+            sb.AppendLine($"DownloadsDirectory={_configuredDownloadsDirectory}");
+
+            File.WriteAllText(SettingsFilePath, sb.ToString());
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
-            // Ignore settings write errors (e.g. read-only directory)
+            errorMessage = ex.Message;
+            return false;
         }
+    }
+
+    private void UpdateDownloadsFolderUi()
+    {
+        string activeDir = DownloadsDirectory;
+        ToolTipProperties.SetText(OpenDownloadsBtn, $"Open Downloads folder: {activeDir}");
     }
 
     private void OnToggleEdgeCookiesClicked(object? sender, EventArgs e)
     {
         _useEdgeCookies = !_useEdgeCookies;
-        SaveSettingsSafe();
+        SaveSettingsSafe(out _);
         UpdateEdgeCookiesButtonVisual();
     }
 
@@ -169,6 +285,116 @@ public partial class MainPage : ContentPage
             EdgeCookiesBtn.Text = "Edge Cookies: OFF";
             EdgeCookiesBtn.BackgroundColor = Color.FromArgb("#555555");
             ToolTipProperties.SetText(EdgeCookiesBtn, "--cookies-from-browser edge is DISABLED (click to enable)");
+        }
+    }
+
+    private void OnSettingsClicked(object? sender, EventArgs e)
+    {
+        if (_isBusy || IsAnyPopupOpen)
+            return;
+
+        DownloadsFolderEntry.Text = string.IsNullOrWhiteSpace(_configuredDownloadsDirectory)
+            ? DefaultDownloadsDirectory
+            : _configuredDownloadsDirectory;
+        SettingsFileInfoLabel.Text = $"Config: {SettingsFilePath}";
+        SettingsErrorLabel.Text = string.Empty;
+        SettingsErrorLabel.IsVisible = false;
+        SettingsPopupOverlay.IsVisible = true;
+    }
+
+    private async void OnBrowseDownloadsFolderClicked(object? sender, EventArgs e)
+    {
+#if WINDOWS
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker
+            {
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads
+            };
+            picker.FileTypeFilter.Add("*");
+
+            if (Window?.Handler?.PlatformView is Microsoft.UI.Xaml.Window nativeWindow)
+            {
+                IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(nativeWindow);
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            }
+
+            Windows.Storage.StorageFolder? folder = await picker.PickSingleFolderAsync();
+            if (folder is not null && !string.IsNullOrWhiteSpace(folder.Path))
+            {
+                DownloadsFolderEntry.Text = folder.Path;
+                SettingsErrorLabel.IsVisible = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            SettingsErrorLabel.Text = $"Could not open folder picker: {ex.Message}";
+            SettingsErrorLabel.IsVisible = true;
+        }
+#else
+        await Task.CompletedTask;
+#endif
+    }
+
+    private void OnResetDownloadsFolderClicked(object? sender, EventArgs e)
+    {
+        DownloadsFolderEntry.Text = DefaultDownloadsDirectory;
+        SettingsErrorLabel.Text = string.Empty;
+        SettingsErrorLabel.IsVisible = false;
+    }
+
+    private void OnCancelSettingsClicked(object? sender, EventArgs e)
+    {
+        SettingsPopupOverlay.IsVisible = false;
+        if (!IsAnyPopupOpen)
+        {
+            FocusUrlEntrySafe();
+        }
+    }
+
+    private void OnSaveSettingsClicked(object? sender, EventArgs e)
+    {
+        string rawInput = (DownloadsFolderEntry.Text ?? string.Empty).Trim().Trim('"');
+
+        if (!TryValidateDownloadsDirectory(rawInput, out string resolvedPath, out string validationError))
+        {
+            SettingsErrorLabel.Text = validationError;
+            SettingsErrorLabel.IsVisible = true;
+            return;
+        }
+
+        // Verify the directory can be created / accessed
+        try
+        {
+            Directory.CreateDirectory(resolvedPath);
+        }
+        catch (Exception ex)
+        {
+            SettingsErrorLabel.Text = $"Cannot create or access folder: {ex.Message}";
+            SettingsErrorLabel.IsVisible = true;
+            return;
+        }
+
+        // Store empty when matching default so default behavior stays portable; otherwise store user's configured path
+        string normalizedDefault = Path.TrimEndingDirectorySeparator(Path.GetFullPath(DefaultDownloadsDirectory));
+        _configuredDownloadsDirectory = string.Equals(resolvedPath, normalizedDefault, StringComparison.OrdinalIgnoreCase) &&
+                                        !rawInput.Contains('%')
+            ? string.Empty
+            : rawInput;
+
+        if (!SaveSettingsSafe(out string? saveError))
+        {
+            SettingsErrorLabel.Text = $"Failed to save settings: {saveError}";
+            SettingsErrorLabel.IsVisible = true;
+            return;
+        }
+
+        UpdateDownloadsFolderUi();
+        SettingsPopupOverlay.IsVisible = false;
+
+        if (!IsAnyPopupOpen)
+        {
+            FocusUrlEntrySafe();
         }
     }
 
@@ -237,8 +463,8 @@ public partial class MainPage : ContentPage
                 return;
 
             OldDownloadsDetailLabel.Text = existingEntries.Length == 1
-                ? "1 item was found in the Downloads folder."
-                : $"{existingEntries.Length} items were found in the Downloads folder.";
+                ? $"1 item was found in:\n{downloadsDirectory}"
+                : $"{existingEntries.Length} items were found in:\n{downloadsDirectory}";
 
             OldDownloadsPopupOverlay.IsVisible = true;
         }
@@ -262,7 +488,8 @@ public partial class MainPage : ContentPage
     {
         OldDownloadsPopupOverlay.IsVisible = false;
 
-        List<string> failedItems = await Task.Run(ClearDownloads);
+        string downloadsDirectory = DownloadsDirectory;
+        List<string> failedItems = await Task.Run(() => ClearDownloads(downloadsDirectory));
         if (failedItems.Count > 0)
         {
             ShowNoticePopup(
@@ -276,12 +503,11 @@ public partial class MainPage : ContentPage
         }
     }
 
-    private static List<string> ClearDownloads()
+    private static List<string> ClearDownloads(string downloadsDirectory)
     {
         List<string> failed = [];
         try
         {
-            string downloadsDirectory = DownloadsDirectory;
             if (!Directory.Exists(downloadsDirectory))
                 return failed;
 
@@ -602,9 +828,12 @@ public partial class MainPage : ContentPage
 
         SetBusyUiState(isBusy: true, statusTitle: statusTitle, displayCommand: displayCommand);
 
+        string downloadsDirectory = DownloadsDirectory;
+
         try
         {
             return await ExecuteCmdProcessAsync(
+                downloadsDirectory: downloadsDirectory,
                 displayCommand: displayCommand,
                 onProgressLine: line =>
                 {
@@ -621,7 +850,7 @@ public partial class MainPage : ContentPage
         catch (Exception ex)
         {
             string fallbackHistory =
-                $"{DownloadsDirectory}> {displayCommand}{Environment.NewLine}{Environment.NewLine}" +
+                $"{downloadsDirectory}> {displayCommand}{Environment.NewLine}{Environment.NewLine}" +
                 $"Failed to execute command:{Environment.NewLine}{ex}";
 
             return new CommandResult(
@@ -642,6 +871,7 @@ public partial class MainPage : ContentPage
     {
         DownloadBtn.IsEnabled = !isBusy;
         UpdateBtn.IsEnabled = !isBusy;
+        SettingsBtn.IsEnabled = !isBusy;
         EdgeCookiesBtn.IsEnabled = !isBusy;
         URLEntry.IsEnabled = !isBusy;
         StartTimeEntry.IsEnabled = !isBusy;
@@ -659,11 +889,11 @@ public partial class MainPage : ContentPage
     }
 
     private static async Task<CommandResult> ExecuteCmdProcessAsync(
+        string downloadsDirectory,
         string displayCommand,
         Action<string> onProgressLine,
         CancellationToken cancellationToken)
     {
-        string downloadsDirectory = DownloadsDirectory;
         Directory.CreateDirectory(downloadsDirectory);
 
         var terminalBuffer = new TerminalHistoryBuffer();
@@ -1008,46 +1238,62 @@ public partial class MainPage : ContentPage
 
             try
             {
-                // This section checks for an already open Explorer window
-                SHDocVw.ShellWindows shellWindows = new();
-                foreach (object? item in shellWindows)
+                // Check for an already open File Explorer window via late-bound ShellWindows COM
+                Type? shellWindowsType = Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"));
+                if (shellWindowsType is not null &&
+                    Activator.CreateInstance(shellWindowsType) is System.Collections.IEnumerable shellWindows)
                 {
-                    if (item is not SHDocVw.InternetExplorer window)
-                        continue;
-
                     try
                     {
-                        string? locationUrl = window.LocationURL;
-                        if (string.IsNullOrWhiteSpace(locationUrl))
-                            continue;
-
-                        // Get the folder path from the window's LocationURL
-                        if (!Uri.TryCreate(locationUrl, UriKind.Absolute, out Uri? uri) || !uri.IsFile)
-                            continue;
-
-                        string normalizedCurrentPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(uri.LocalPath));
-
-                        // This check is a bit tricky; often, the window's location is a UNC path.
-                        // It's best to normalize both paths for comparison.
-                        if (string.Equals(normalizedCurrentPath, normalizedDownloadsPath, StringComparison.OrdinalIgnoreCase))
+                        foreach (object? item in shellWindows)
                         {
-                            // Found a matching window, now bring it to the foreground
-                            IntPtr windowHandle = (IntPtr)window.HWND;
+                            if (item is null)
+                                continue;
 
-                            // Restore and focus the window
-                            if (IsIconic(windowHandle))
+                            try
                             {
-                                ShowWindow(windowHandle, SW_RESTORE);
-                            }
-                            SetForegroundWindow(windowHandle);
+                                dynamic window = item;
+                                string? locationUrl = window.LocationURL as string;
+                                if (string.IsNullOrWhiteSpace(locationUrl))
+                                    continue;
 
-                            // Exit the method, no need to open a new window
-                            return;
+                                if (!Uri.TryCreate(locationUrl, UriKind.Absolute, out Uri? uri) || !uri.IsFile)
+                                    continue;
+
+                                string normalizedCurrentPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(uri.LocalPath));
+
+                                if (string.Equals(normalizedCurrentPath, normalizedDownloadsPath, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    IntPtr windowHandle = new(Convert.ToInt64(window.HWND));
+
+                                    if (IsIconic(windowHandle))
+                                    {
+                                        ShowWindow(windowHandle, SW_RESTORE);
+                                    }
+                                    SetForegroundWindow(windowHandle);
+
+                                    return;
+                                }
+                            }
+                            catch
+                            {
+                                // Ignore Explorer windows that do not expose a valid file path or closed mid-iteration
+                            }
+                            finally
+                            {
+                                if (Marshal.IsComObject(item))
+                                {
+                                    Marshal.ReleaseComObject(item);
+                                }
+                            }
                         }
                     }
-                    catch
+                    finally
                     {
-                        // Ignore Explorer windows that do not expose a valid file path or closed mid-iteration
+                        if (Marshal.IsComObject(shellWindows))
+                        {
+                            Marshal.ReleaseComObject(shellWindows);
+                        }
                     }
                 }
             }
